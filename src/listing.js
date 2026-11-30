@@ -20,6 +20,10 @@ function listingModule() {
     return Math.round(v);
   }
 
+  // "1,250" → 1250, "12,5" → 12.5: a comma before exactly three digits is a thousands separator,
+  // any other comma is a decimal point. NaN when there's no number.
+  const parseMoney = (s) => parseFloat(String(s || "").replace(/,(?=\d{3}(?!\d))/g, "").replace(/,/g, ".").replace(/[^0-9.]/g, ""));
+
   // "MS-64 RD", "MS66", "PCGS MS64RD", "AU-55+" → parts
   function gradeOf(grade) {
     const g = clean(grade).toUpperCase().replace(/\b(PCGS|NGC|ICCS|ANACS|CCCS|CGS)\b/g, " ").trim();
@@ -266,7 +270,7 @@ function listingModule() {
   }
 
   return {
-    centsOf, gradeOf, dateOf, coinInfo, tidyVariety, varietyOf, defaultExtras, buildTitle, specificsOf,
+    centsOf, parseMoney, gradeOf, dateOf, coinInfo, tidyVariety, varietyOf, defaultExtras, buildTitle, specificsOf,
     buildDescription, descriptionHtml, addItemXml, postal, tradingResult, categoryFor, storeCategoryFor, DEFAULT_FOOTER,
   };
 }

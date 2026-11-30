@@ -67,16 +67,38 @@ test("missing grade, date or denomination give reasons", () => {
 });
 test("colour columns require the matching colour", () => {
   const c = (grade) => T.lookup(fixture, { denom: "0001c", year: "1936", grade });
-  // The lookup takes the first column whose grade matches (MS-64 R), so only red is reachable
-  // for a row set like this; other colours are refused rather than guessed.
   assert.equal(c("MS-64 RD").value, "50");
   assert.equal(c("MS-64 RED").value, "50");
-  const brown = c("MS-64 BN");
-  assert.equal(brown.value, undefined);
-  assert.match(brown.reason, /MS-64 R/);
+  assert.equal(c("MS-64 RB").value, "40");
+  assert.equal(c("MS-64 BR").value, "30");
+  assert.equal(c("MS-64 BN").value, "30");
   const none = c("MS-64");
   assert.equal(none.value, undefined);
   assert.match(none.reason, /no colour/);
+  // a colour the section doesn't list is never priced from another colour's column
+  const data = { kind: "slabplates-trends", sections: [{ d: "0001c", s: "x", c: ["MS-64 R", "MS-64 RB"], r: [["1936", ["50", "40"]]] }] };
+  assert.equal(T.lookup(data, { denom: "0001c", year: "1936", grade: "MS-64 BN" }).value, undefined);
+});
+test("plain column is used when the section has no colour columns", () => {
+  assert.equal(T.lookup(fixture, { denom: "0100c", year: "1939", grade: "MS-64 RD" }).value, "100");
+});
+test("a plus grade is not priced from the plain column", () => {
+  const r = T.lookup(fixture, { denom: "0100c", year: "1939", grade: "MS-65+" });
+  assert.equal(r.value, undefined);
+  assert.match(r.reason, /no MS-65\+ column/);
+  const data = { kind: "slabplates-trends", sections: [{ d: "0100c", s: "x", c: ["MS-65", "MS-65+"], r: [["1939", ["300", "350"]]] }] };
+  assert.equal(T.lookup(data, { denom: "0100c", year: "1939", grade: "MS-65+" }).value, "350");
+  assert.equal(T.lookup(data, { denom: "0100c", year: "1939", grade: "MS-65" }).value, "300");
+});
+test("a comment that isn't a variety uses the plain row only when the date has no variety rows", () => {
+  const r = T.lookup(fixture, { denom: "0050c", year: "1939", grade: "MS-64", variety: "Toned" });
+  assert.equal(r.value, "2");
+  assert.match(r.row, /comment "Toned" isn't a Trends variety/);
+  const v = T.lookup(fixture, { denom: "0100c", year: "1939", grade: "MS-64", variety: "Toned" });
+  assert.equal(v.value, undefined);
+  assert.match(v.reason, /no row for/);
+  const only = T.lookup(fixture, { denom: "0100c", year: "1966", grade: "MS-65", variety: "Toned" });
+  assert.equal(only.value, undefined);
 });
 test("colour columns, one grade per colour column set", () => {
   const data = { kind: "slabplates-trends", sections: [{ d: "0001c", s: "x", c: ["MS-64 RB"], r: [["1936", ["40"]]] }] };
@@ -90,5 +112,8 @@ test("mint-mark row needs the mint mark", () => {
 test("valid() accepts the fixture and rejects junk", () => {
   assert.equal(T.valid(fixture), true);
   for (const bad of [null, undefined, {}, { kind: "other", sections: [] }, { kind: "slabplates-trends" },
-    { kind: "slabplates-trends", sections: [{ d: "x", c: [] }] }, "text", 5]) assert.equal(T.valid(bad), false);
+    { kind: "slabplates-trends", sections: [{ d: "x", c: [] }] },
+    { kind: "slabplates-trends", sections: [{ d: "x", c: [5], r: [] }] },
+    { kind: "slabplates-trends", sections: [{ d: "x", c: ["MS-64"], r: [["1939"]] }] },
+    { kind: "slabplates-trends", sections: [{ d: "x", c: ["MS-64"], r: [[1939, ["1"]]] }] }, "text", 5]) assert.equal(T.valid(bad), false);
 });

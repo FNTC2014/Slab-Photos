@@ -108,3 +108,12 @@ test("categoryFor and storeCategoryFor", () => {
   assert.equal(L.categoryFor(100, []), "");
   assert.equal(L.storeCategoryFor("iccs", [{ name: "Canada", id: "1" }, { name: "ICCS Graded", id: "2" }]), "2");
 });
+
+test("parseMoney reads thousands commas and decimal commas", () => {
+  assert.equal(L.parseMoney("1,250"), 1250);
+  assert.equal(L.parseMoney("1,250.00"), 1250);
+  assert.equal(L.parseMoney("12,5"), 12.5);
+  assert.equal(L.parseMoney("$40"), 40);
+  assert.equal(L.parseMoney("1,250,000"), 1250000);
+  assert.ok(Number.isNaN(L.parseMoney("")));
+});

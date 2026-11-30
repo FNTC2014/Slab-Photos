@@ -258,7 +258,8 @@
     const byYear = year ? all.filter((r) => year >= r.y0 && year <= r.y1) : [];
     const exact = denom ? byYear.filter((r) => r.denom === denom) : [];
     if (exact.length) return { list: exact, mode: "exact" };
-    if (byYear.length) return { list: byYear, mode: "era" };
+    // (reverses aren't shared between denominations, so only an obverse may borrow other coins)
+    if (key === "obv" && byYear.length) return { list: byYear, mode: "era" };
     const byDenom = denom ? all.filter((r) => r.denom === denom) : [];
     return { list: byDenom.length ? byDenom : all, mode: "guess" };
   }
@@ -319,6 +320,8 @@
     for (const key of ["obv", "rev"]) {
       const s = sides[key];
       if (!s.src || !s.found) continue;
+      // an orientation that was only a guess isn't worth teaching
+      if (s.rotAuto && !["type", "text", "coin", "label"].includes(s.upFrom)) continue;
       const d = TypeMatch.describe(coinGray(s, s.rot), TypeMatch.N), p = TypeMatch.prepare(d);
       const same = typeLib.filter((r) => r.side === key && r.denom === denom && year >= r.y0 && year <= r.y1);
       // as saved it should be upright: skip it if the catalogue design says otherwise, or if
@@ -2016,7 +2019,7 @@
     return soloListing;
   }
   const newSoloListing = () => { soloListing = freshListing(); };
-  const priceOf = (s) => { const n = parseFloat(String(s || "").replace(/,/g, ".").replace(/[^0-9.]/g, "")); return Number.isFinite(n) ? n : 0; };
+  const priceOf = (s) => { const n = Listing.parseMoney(s); return Number.isFinite(n) ? n : 0; };
   const errText = (e) => (e && e.message) || "Something went wrong. Try again.";
 
   function specsNow(L, v) {
@@ -2068,7 +2071,9 @@
   // never cutting into the holder: what isn't background, plus the coin and label found in it.
   const squareCache = new Map();
   function squareBox(side) {
-    const key = side.photoId + "|" + side.w + "x" + side.h;
+    // the box also depends on the coin ring and label of every side sharing this photo
+    const sig = [sides.obv, sides.rev, sides.cert].filter((s) => s.src === side.src && s.found).map((s) => [s.cx, s.cy, s.r, s.rw, s.rh].map((v) => Math.round(v || 0)).join(",")).join(";");
+    const key = side.photoId + "|" + side.w + "x" + side.h + "|" + sig;
     if (squareCache.has(key)) return squareCache.get(key);
     const n = 300, k = n / Math.max(side.w, side.h), w = Math.max(1, Math.round(side.w * k)), h = Math.max(1, Math.round(side.h * k));
     const c = document.createElement("canvas"); c.width = w; c.height = h;
@@ -2104,6 +2109,7 @@
       out = { x: x0, y: y0, s: size };
     }
     squareCache.set(key, out);
+    if (squareCache.size > 24) squareCache.delete(squareCache.keys().next().value);
     return out;
   }
   function originalCanvas(side, maxDim) {
@@ -2127,10 +2133,23 @@
       i.addEventListener("change", () => { curListing().photos[k] = i.checked; renderListing(); });
     }
   }
+  // Thumbnails are slow to paint and the key changes on every drag frame: the first paint for a
+  // coin is immediate, later ones wait until the changes stop for a moment.
+  const ringSig = () => [sides.obv, sides.rev, sides.cert].map((s) => (s.src && s.found ? [s.cx, s.cy, s.r, s.rw, s.rh].map((v) => Math.round(v || 0)).join(",") : "-")).join(";");
+  function thumbsDue(st, key, paint) {
+    if (key === st.key) return;
+    st.key = key;
+    clearTimeout(st.timer);
+    const coin = curListing();
+    if (st.coin !== coin) { st.coin = coin; paint(); return; }
+    st.timer = setTimeout(paint, 250);
+  }
+  const ebayThumbs = { key: "", coin: null, timer: 0 }, fbThumbs = { key: "", coin: null, timer: 0 };
   function drawListingPhotos() {
-    const key = ["obv", "rev", "cert"].map((k) => sides[k].ver + ":" + sides[k].photoId).join(".") + look.bg + look.captions;
-    if (key === ebay.photoKey) return;
-    ebay.photoKey = key;
+    const key = ["obv", "rev", "cert"].map((k) => sides[k].ver + ":" + sides[k].photoId).join(".") + look.bg + look.captions + ringSig();
+    thumbsDue(ebayThumbs, key, paintListingPhotos);
+  }
+  function paintListingPhotos() {
     for (const [k, label] of PHOTO_KEYS) {
       const c = $("ephc-" + k), x = c.getContext("2d");
       $("ephl-" + k).textContent = photoLabel(k, label);
@@ -2152,7 +2171,7 @@
     const set = ebay.settings, n = String(set.size || "").match(/\d+(?:\.\d+)?/g) || [];
     // centimetres unless marked in inches ("in", "inch" or ")
     const k = /in|"|”/i.test(String(set.size || "")) ? 2.54 : 1, d = (i, def) => (Number(n[i]) || def) * k;
-    return { grams: Number(String(set.grams || "").replace(/[^\d.]/g, "")) || 0, l: d(0, 9), w: d(1, 6), h: d(2, 1) };
+    return { grams: Number(String(set.grams || "").replace(/[^\d.]/g, "")) || 0, l: d(0, 9), w: d(1, 6), h: d(2, 1), type: String(set.packType || "") };
   }
   function listingProblem(L) {
     if (!ebay.status.connected) return "Connect your eBay account first.";
@@ -2248,7 +2267,7 @@
     const out = [];
     for (const [k] of PHOTO_KEYS) {
       if (L.photos[k] === false || !photoAvailable(k)) continue;
-      const key = k === "plate" ? plateKey : isOriginal(k) ? "sq" + sides[ORIGINAL_OF[k]].photoId : String(sides[k].ver);
+      const key = k === "plate" ? plateKey : isOriginal(k) ? "sq" + sides[ORIGINAL_OF[k]].photoId + JSON.stringify(squareBox(sides[ORIGINAL_OF[k]])) : String(sides[k].ver);
       if (L.uploads[k] && L.uploads[k].key === key) { out.push({ k, key, url: L.uploads[k].url }); continue; }
       let c;
       if (k === "plate") { c = document.createElement("canvas"); renderPlate(c, P.S, false); }
@@ -2295,10 +2314,18 @@
         return { res, r: Listing.tradingResult(new DOMParser().parseFromString(res.body || "", "text/xml")) };
       };
       let { res, r } = await send(xml);
-      // eBay Canada is particular about the kind of package: try the others it may want
-      for (const type of ["LargeEnvelope", "PackageThickEnvelope", "ExtraLargePack"]) {
-        if (r.ok || !r.errors.some((e) => /ShippingPackage/i.test(e.message))) break;
-        ({ res, r } = await send(xml.replace(/(<ShippingPackage>[^<]*<\/ShippingPackage>)?<WeightMajor/, `<ShippingPackage>${type}</ShippingPackage><WeightMajor`)));
+      // eBay Canada is particular about the kind of package: try the others it may want. (Not for
+      // ShippingPackageDetails errors, which are about weight or size.) If none works, the first
+      // answer is the one to show; a kind that works is remembered.
+      const first = { res, r };
+      if (!r.ok && r.errors.some((e) => /ShippingPackage(?!Details)/i.test(e.message))) {
+        let won = false;
+        for (const type of ["LargeEnvelope", "PackageThickEnvelope", "ExtraLargePack"]) {
+          const t = await send(xml.replace(/(<ShippingPackage>[^<]*<\/ShippingPackage>)?<WeightMajor/, `<ShippingPackage>${type}</ShippingPackage><WeightMajor`));
+          if (t.r.ok) { ({ res, r } = t); ebay.settings.packType = type; saveEbay(); won = true; break; }
+          if (!t.r.errors.some((e) => /ShippingPackage(?!Details)/i.test(e.message))) break;
+        }
+        if (!won) ({ res, r } = first);
       }
       const said = (list) => list.map((e) => e.message).filter(Boolean).slice(0, 3).join(" ");
       if (!r.ok) {
@@ -2509,7 +2536,8 @@
     if (!trendsData) return { reason: "No Trends file loaded yet. Load it in Facebook settings below." };
     const d = Listing.dateOf(v.date), mint = (String(v.date).match(/\b(1[5-9]\d\d|20\d\d)\s*-?\s*([HC])\b/) || [])[2] || "";
     const variety = Listing.varietyOf(v).replace(/^[HC]\b\s*/, "");
-    return Trends.lookup(trendsData, { denom: denomKey(v.denom), year: d.year, mint, variety, grade: v.grade });
+    try { return Trends.lookup(trendsData, { denom: denomKey(v.denom), year: d.year, mint, variety, grade: v.grade }); }
+    catch (e) { return { reason: "The Trends file couldn't be read. Load it again in Facebook settings." }; }
   }
   function buildFbText(v, fb, trend) {
     const clean = (x) => String(x || "").replace(/\s+/g, " ").trim();
@@ -2536,7 +2564,15 @@
     if (k === "obv" || k === "rev") return onBackground(coinCanvas(sides[k], size));
     return originalCanvas(sides[ORIGINAL_OF[k]], size);
   }
-  let fbThumbKey = "";
+  let fbNoteFor = null;
+  function paintFbThumbs() {
+    for (const [k] of FB_PHOTOS) {
+      const c = $("fbc-" + k), x = c.getContext("2d");
+      x.fillStyle = "#000"; x.fillRect(0, 0, c.width, c.height);
+      if (!fbAvailable(k) || (k === "plate" && exampleMode())) continue;
+      try { x.drawImage(k === "plate" ? $("plate") : fbCanvas(k, 400), 0, 0, c.width, c.height); } catch (e) { /* not ready */ }
+    }
+  }
   function buildFbPicker() {
     const box = $("fbPhotos");
     for (const [k, label] of FB_PHOTOS) {
@@ -2562,22 +2598,14 @@
     $("fbTrend").textContent = trend.text ? `Trends ${trend.text} · ${trend.row}, ${trend.col} (${src})` : trend.reason || "";
     $("fbTrend").className = "note" + (trend.text ? " ok" : trend.reason && trendsData ? " warn" : "");
     // photos
-    const key = ["obv", "rev", "cert"].map((k) => sides[k].ver + ":" + sides[k].photoId).join(".") + look.bg + look.captions;
+    const key = ["obv", "rev", "cert"].map((k) => sides[k].ver + ":" + sides[k].photoId).join(".") + look.bg + look.captions + ringSig();
     for (const [k, label] of FB_PHOTOS) {
       const has = fbAvailable(k) && !(k === "plate" && exampleMode()), i = $("fbp-" + k);
       i.disabled = !has; i.checked = has && !!fb.photos[k];
       i.parentElement.hidden = !has && k !== "plate";
       $("fbl-" + k).textContent = photoLabel(k, label);
     }
-    if (key !== fbThumbKey) {
-      fbThumbKey = key;
-      for (const [k] of FB_PHOTOS) {
-        const c = $("fbc-" + k), x = c.getContext("2d");
-        x.fillStyle = "#000"; x.fillRect(0, 0, c.width, c.height);
-        if (!fbAvailable(k) || (k === "plate" && exampleMode())) continue;
-        try { x.drawImage(k === "plate" ? $("plate") : fbCanvas(k, 400), 0, 0, c.width, c.height); } catch (e) { /* not ready */ }
-      }
-    }
+    thumbsDue(fbThumbs, key, paintFbThumbs);
     const n = FB_PHOTOS.filter(([k]) => $("fbp-" + k).checked).length;
     $("fbPhotoNote").textContent = n === 0 ? "Pick the photos to post." : n === 2 || n === 3
       ? `${n} photos: Facebook shows these as tall tiles and crops them. 1, 4 or 5 photos keep them square.` : `${n} photo${n > 1 ? "s" : ""}, saved in this order.`;
@@ -2587,7 +2615,9 @@
     setVal("fbInc", fbSet.inc); setVal("fbEnd", fbSet.ending);
     const hasEmail = /\S+@\S+\.\S+/.test(fbSet.ending || "");
     $("fbSetSum").textContent = hasEmail ? (trendsData ? "Trends loaded" : "No Trends file") : "Add your email to the ending";
-    $("fbNote").textContent = hasEmail ? $("fbNote").dataset.msg || "" : "The post ending has no email address. The group needs it at the end of each post: add it in Facebook settings.";
+    // a save message belongs to the coin it was for
+    if (fbNoteFor !== curListing()) { fbNoteFor = curListing(); $("fbNote").dataset.msg = ""; }
+    $("fbNote").textContent = [hasEmail ? "" : "The post ending has no email address. The group needs it at the end of each post: add it in Facebook settings.", $("fbNote").dataset.msg || ""].filter(Boolean).join(" ");
     $("fbNote").className = "note" + (hasEmail ? "" : " warn");
     $("fbTrendInfo").textContent = trendsData
       ? `Trends: ${trendsData.source}, ${trendsData.issue} (${trendsData.sections.reduce((a, s2) => a + s2.r.length, 0)} rows). Load a newer file when one comes out.`
@@ -2597,13 +2627,16 @@
   async function saveFbPhotos() {
     const fb = fbOf(), keys = FB_PHOTOS.map(([k]) => k).filter((k) => $("fbp-" + k).checked && fbAvailable(k));
     if (!keys.length || fbSaving) return;
-    fbSaving = true; renderListing();
+    // the canvases are built from whichever coin is open, so stop if that changes
+    const coin = curListing();
     const base = fileName().replace(/\.jpg$/, "");
     let done = 0;
     try {
+      fbSaving = true; renderListing();
       await Promise.race([fontsReady, new Promise((r) => setTimeout(r, 2500))]);
       const dl = isNative ? null : await downloadsPromise;
       for (const [n, k] of keys.entries()) {
+        if (curListing() !== coin) throw new Error("You moved to another coin. Save again from this one.");
         $("fbNote").dataset.msg = `Saving photo ${n + 1} of ${keys.length}…`; renderListing();
         const c = fbCanvas(k, 2048), name = `${base} fb${n + 1} ${slug(photoLabel(k, FB_PHOTOS.find((p) => p[0] === k)[1]))}.jpg`;
         const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
@@ -2621,6 +2654,7 @@
       $("fbNote").dataset.msg = isNative ? `Saved ${done} photo${done > 1 ? "s" : ""} to Pictures/Slab Plates/Facebook, each its own file.` : `Saved ${done} photo${done > 1 ? "s" : ""}.`;
     } catch (e) {
       $("fbNote").dataset.msg = `Saved ${done} of ${keys.length}. ${errText(e)}`;
+      if (curListing() !== coin) toast(errText(e));
     } finally {
       fbSaving = false; renderListing();
     }
@@ -2634,7 +2668,7 @@
   buildFbPicker();
   for (const id of ["tabEbayR", "tabFbR"]) $(id).addEventListener("change", (e) => {
     sellTab = e.target.value; try { localStorage.setItem(TAB_STORE, sellTab); } catch (er) { /* ignore */ }
-    fbThumbKey = ""; renderListing();
+    fbThumbs.key = ""; fbThumbs.coin = null; renderListing();
   });
   const onFb = (id, fn) => $(id).addEventListener("input", (e) => { fn(fbOf(), e.target.value); $("fbNote").dataset.msg = ""; renderListing(); });
   onFb("fbSb", (fb, val) => { fb.sb = val; });
