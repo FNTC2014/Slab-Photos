@@ -18,6 +18,10 @@ android {
         buildConfigField "String", "EBAY_CLIENT_ID", key("EBAY_CLIENT_ID")
         buildConfigField "String", "EBAY_CLIENT_SECRET", key("EBAY_CLIENT_SECRET")
         buildConfigField "String", "EBAY_RUNAME", key("EBAY_RUNAME")
+        // Real phones are ARM; leaving out x86 and x86_64 drops those copies of the ML Kit native libraries.
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

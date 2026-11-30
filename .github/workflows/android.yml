@@ -46,6 +46,7 @@ jobs:
           APP_VERSION: 1.0.${{ github.run_number }}
         run: |
           npm ci
+          npm test
           npm run build
           npx cap sync android
 
