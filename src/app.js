@@ -2282,6 +2282,27 @@
     return out;
   }
 
+  // The finished plate as bare base64 JPEG for the return to Nummaria, or null when it can't be made.
+  async function plateForNummaria() {
+    try {
+      if (!photoAvailable("plate") || !sides.obv.src || !sides.rev.src) return null;
+      await Promise.race([fontsReady, new Promise((r) => setTimeout(r, 2500))]);
+      const c = document.createElement("canvas"); renderPlate(c, P.S, false);
+      const b64 = jpegOf(c, 0.92).replace(/^data:image\/jpeg;base64,/, "");
+      return b64 || null;
+    } catch (e) { return null; }
+  }
+  async function returnToNummaria(L, itemId) {
+    const prev = [L.note, L.noteKind];
+    listNote(L, "Sending to Nummaria…", "");
+    await new Promise((r) => setTimeout(r, 30)); // let the note paint before the canvas work
+    const image = await plateForNummaria();
+    L.note = prev[0]; L.noteKind = prev[1];
+    const args = { url: ShareIn.returnUrl({ ...L.from, itemId, price: priceOf(L.price), title: L.title }) };
+    if (image) args.image = image;
+    return NativeShare.openNummaria(args);
+  }
+
   async function runListing(verify) {
     if (ebay.busy || !EbayNative) return;
     const L = curListing(), v = values();
@@ -2343,7 +2364,7 @@
         listNote(L, r.warnings.length ? "eBay notes: " + said(r.warnings) : "", "");
         toast("Listed on eBay.");
         if (L.from && ShareIn && NativeShare) {
-          NativeShare.openNummaria({ url: ShareIn.returnUrl({ ...L.from, itemId: r.itemId, price: priceOf(L.price), title: L.title }) })
+          await returnToNummaria(L, r.itemId)
             .then(() => toast("Listed on eBay. Nummaria updated."))
             .catch(() => { /* Nummaria isn't installed: keep the normal toast */ });
         }
@@ -2513,8 +2534,9 @@
     $("eBackNum").addEventListener("click", () => {
       const L = curListing();
       if (!L.from || !L.itemId || !ShareIn || !NativeShare) return;
-      NativeShare.openNummaria({ url: ShareIn.returnUrl({ ...L.from, itemId: L.itemId, price: priceOf(L.price), title: L.title }) })
-        .catch((e) => toast(e && e.code === "NOT_INSTALLED" ? "Nummaria isn't installed." : errText(e)));
+      returnToNummaria(L, L.itemId)
+        .catch((e) => toast(e && e.code === "NOT_INSTALLED" ? "Nummaria isn't installed." : errText(e)))
+        .finally(() => renderListing());
     });
     refreshEbayStatus().then(() => {
       const stale = Date.now() - (ebay.cache.at || 0) > 24 * 3600 * 1000;

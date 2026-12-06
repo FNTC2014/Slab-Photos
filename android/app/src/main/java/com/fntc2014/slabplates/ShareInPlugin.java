@@ -1,10 +1,13 @@
 package com.fntc2014.slabplates;
 
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.util.Base64;
+
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -28,7 +31,7 @@ import java.util.concurrent.Executors;
  * Photos shared into Slab Plates (from Nummaria or any gallery app).
  *   getPending  - the photos and text of the latest share, once; then nothing until the next share
  *   readFile    - one copied photo as base64
- *   openNummaria - opens a nummaria:// link in the Nummaria app only
+ *   openNummaria - opens a nummaria:// link in the Nummaria app only, optionally with the plate (base64 JPEG `image`)
  * Shared photos are copied into the app's cache (sharein/), so nothing depends on the sender's permission.
  */
 @CapacitorPlugin(name = "ShareIn")
@@ -184,6 +187,23 @@ public class ShareInPlugin extends Plugin {
         }
     }
 
+    // Decodes the base64 JPEG into cache/shareout/plate.jpg (overwritten); null if it can't be written.
+    private Uri writePlate(String b64) {
+        try {
+            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            if (bytes.length == 0) return null;
+            File dir = new File(getContext().getCacheDir(), "shareout");
+            dir.mkdirs();
+            File f = new File(dir, "plate.jpg");
+            try (OutputStream os = new FileOutputStream(f)) {
+                os.write(bytes);
+            }
+            return FileProvider.getUriForFile(getContext(), "com.fntc2014.slabplates.fileprovider", f);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @PluginMethod
     public void openNummaria(PluginCall call) {
         String url = call.getString("url", "");
@@ -200,6 +220,16 @@ public class ShareInPlugin extends Plugin {
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             i.setPackage(NUMMARIA);
+            String image = call.getString("image");
+            if (image != null && !image.isEmpty()) {
+                Uri plate = writePlate(image);
+                if (plate != null) {
+                    // setData only (no type) so the VIEW filter still matches
+                    i.putExtra(Intent.EXTRA_STREAM, plate);
+                    i.setClipData(ClipData.newRawUri("plate", plate));
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+            }
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(i);
             call.resolve();
