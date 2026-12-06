@@ -61,12 +61,8 @@ button, input, textarea, select { font: inherit; color: inherit; }
 /* Masthead */
 .masthead { display: grid; gap: 6px; }
 .brand { display: flex; align-items: center; gap: 12px; }
-.mark {
-  width: 30px; height: 30px; flex: none; border-radius: 50%;
-  border: 2px dotted var(--accent);
-  display: grid; place-items: center;
-}
-.mark::after { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--accent); }
+/* the Archival Plate mark; gold follows the theme (#D2B163 dark, #8A691C light) */
+.mark { width: 30px; height: 30px; flex: none; color: var(--accent); display: block; }
 h1 {
   margin: 0; font: 600 26px/1.1 var(--font-display); letter-spacing: 0.08em;
   text-wrap: balance;

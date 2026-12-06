@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Slab Plates — Archival Plate</title>
+  <g fill="none" stroke="#D2B163">
+    <rect x="295" y="295" width="434" height="434" stroke-width="26"/>
+    <circle cx="440" cy="440" r="88.5" stroke-width="27"/>
+    <circle cx="585" cy="585" r="88.5" stroke-width="27"/>
+  </g>
+  <g fill="#D2B163">
+    <rect x="574" y="355" width="103" height="24"/>
+    <rect x="574" y="397" width="103" height="24"/>
+  </g>
+</svg>

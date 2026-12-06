@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="slab_plates_background">#0E1012</color>
+    <color name="slab_plates_surface">#16191C</color>
+    <color name="slab_plates_text">#E8E6E1</color>
+    <color name="slab_plates_gold">#D2B163</color>
+    <color name="slab_plates_gold_light">#8A691C</color>
+</resources>

@@ -1,0 +1,25 @@
+{
+  "brand": "Slab Plates",
+  "direction": "Archival Plate",
+  "colors": {
+    "background": "#0E1012",
+    "surface": "#16191C",
+    "text": "#E8E6E1",
+    "accent": "#D2B163",
+    "accentLightBackground": "#8A691C",
+    "monochrome": "#FFFFFF"
+  },
+  "typography": {
+    "coinCaptions": "Cinzel",
+    "ui": "IBM Plex Sans",
+    "wordmark": "P052 Roman (embedded in raster logo)"
+  },
+  "assets": {
+    "launcherForeground": "assets/slab-plates-icon-gold.png",
+    "launcherPreview": "assets/slab-plates-icon-dark.png",
+    "launcherMonochrome": "assets/slab-plates-icon-monochrome.png",
+    "header": "assets/slab-plates-header.png",
+    "wordmark": "assets/slab-plates-wordmark.png",
+    "editableMark": "assets/slab-plates-mark.svg"
+  }
+}
