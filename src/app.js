@@ -1988,7 +1988,9 @@
      Listings go up through eBay's Trading API, so they're ordinary listings that can be edited in
      Seller Hub or the eBay app afterwards. The native Ebay plugin holds the sign-in and signs calls. */
   const Listing = typeof listingModule === "function" ? listingModule() : null;
+  const ShareIn = typeof shareinModule === "function" ? shareinModule() : null;
   const EbayNative = isNative && Listing ? capx.registerPlugin("Ebay") : null;
+  const NativeShare = isNative && typeof shareinModule === "function" ? capx.registerPlugin("ShareIn") : null;
   const EBAY_STORE = "slabplates.ebay.v1";
   const API = "https://api.ebay.com";
   const ebay = {
@@ -2010,7 +2012,7 @@
   const freshListing = () => ({
     title: "", titleEdited: false, extras: null, price: "", bestOffer: true, accept: "", decline: "",
     cat: "", catEdited: false, store: "", storeEdited: false, ship: "", spec: {}, desc: "", descEdited: false,
-    photos: { plate: true, obv: true, rev: true, cert: true, oobv: true, orev: true, ocert: true }, uploads: {}, itemId: "", note: "", noteKind: "",
+    photos: { plate: true, obv: true, rev: true, cert: true, oobv: true, orev: true, ocert: true }, uploads: {}, itemId: "", sku: "", from: null, note: "", noteKind: "",
     fb: { sb: "", bin: "", blurb: "", text: "", edited: false, photos: { plate: true, obv: false, rev: false, oobv: true, orev: true, ocert: true } },
   });
   let soloListing = freshListing();
@@ -2235,6 +2237,7 @@
     $("eNote").textContent = L.note;
     $("eNote").className = "note" + (L.noteKind ? " " + L.noteKind : "");
     $("eDone").hidden = !L.itemId;
+    $("eBackNum").hidden = !(L.itemId && L.from && NativeShare);
     $("eDoneText").textContent = L.itemId ? `Listed on eBay · item ${L.itemId}` : "";
     $("eActions").hidden = !!L.itemId;
     $("eCheck").disabled = $("ePost").disabled = ebay.busy;
@@ -2306,7 +2309,7 @@
         title: L.title, description: L.desc, categoryId: L.cat, price: priceOf(L.price),
         bestOffer: L.bestOffer, autoAccept: L.bestOffer ? priceOf(L.accept) : 0, autoDecline: L.bestOffer ? priceOf(L.decline) : 0,
         location: ebay.settings.location, postalCode: ebay.settings.postal, pack: packOf(),
-        sku: [v.service, v.cert].filter(Boolean).join(" "), pictures: imgs.map((x) => x.url), specifics,
+        sku: L.sku || [v.service, v.cert].filter(Boolean).join(" "), pictures: imgs.map((x) => x.url), specifics,
         shippingPolicy: L.ship, paymentPolicy: ebay.settings.payment, returnPolicy: ebay.settings.returns, storeCategoryId: L.store,
       }, verify);
       const send = async (body) => {
@@ -2339,6 +2342,11 @@
         if (g) g.listed = true;
         listNote(L, r.warnings.length ? "eBay notes: " + said(r.warnings) : "", "");
         toast("Listed on eBay.");
+        if (L.from && ShareIn && NativeShare) {
+          NativeShare.openNummaria({ url: ShareIn.returnUrl({ ...L.from, itemId: r.itemId, price: priceOf(L.price), title: L.title }) })
+            .then(() => toast("Listed on eBay. Nummaria updated."))
+            .catch(() => { /* Nummaria isn't installed: keep the normal toast */ });
+        }
         markDirty();
       }
     } catch (e) {
@@ -2501,6 +2509,12 @@
     $("eView").addEventListener("click", () => {
       const L = curListing();
       if (L.itemId) EbayNative.openUrl({ url: `https://www.ebay.ca/itm/${encodeURIComponent(L.itemId)}` }).catch((e) => toast(errText(e)));
+    });
+    $("eBackNum").addEventListener("click", () => {
+      const L = curListing();
+      if (!L.from || !L.itemId || !ShareIn || !NativeShare) return;
+      NativeShare.openNummaria({ url: ShareIn.returnUrl({ ...L.from, itemId: L.itemId, price: priceOf(L.price), title: L.title }) })
+        .catch((e) => toast(e && e.code === "NOT_INSTALLED" ? "Nummaria isn't installed." : errText(e)));
     });
     refreshEbayStatus().then(() => {
       const stale = Date.now() - (ebay.cache.at || 0) > 24 * 3600 * 1000;
@@ -2733,6 +2747,43 @@
     if (fl && fl.length > 3) startBatch(fl);
     else if (fl && fl.length) loadMany(fl);
   });
+  /* ---------- photos shared in (Nummaria or any gallery app) ---------- */
+  async function takeShare() {
+    if (!NativeShare || !ShareIn) return;
+    let pend;
+    try { pend = await NativeShare.getPending(); } catch (e) { return; }
+    if (!pend || !pend.files || !pend.files.length) return;
+    const files = [];
+    for (const f of pend.files) {
+      try {
+        const r = await NativeShare.readFile({ path: f.path });
+        const bin = atob(r.data), u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        files.push(new File([u8], f.name || "photo.jpg", { type: f.mime || "image/jpeg" }));
+      } catch (e) { /* skip a photo that can't be read */ }
+    }
+    if (!files.length) { toast("Couldn't open the shared photos."); return; }
+    const info = ShareIn.parseShare(pend.text);
+    if (info && !batch.active) {
+      newSoloListing();
+      const L = soloListing;
+      L.from = { coinId: info.coinId, stockNo: info.stockNo, name: info.name };
+      if (info.stockNo) L.sku = info.stockNo;
+      if (info.price != null) L.price = ShareIn.dollars(info.price);
+      const slots = ShareIn.slotsFor(info, files.length);
+      $("nummariaText").textContent = ShareIn.bannerText(L.from);
+      $("nummariaBar").hidden = false;
+      for (let i = 0; i < files.length; i++) if (slots[i]) await loadPhoto(files[i], slots[i]);
+      renderListing();
+    } else {
+      $("nummariaBar").hidden = true;
+      if (files.length > 3) startBatch(files); else loadMany(files);
+    }
+  }
+  if (NativeShare) {
+    NativeShare.addListener("shareReceived", () => { takeShare(); });
+    takeShare();
+  }
   $("swapBtn").addEventListener("click", () => {
     const t = sides.obv; sides.obv = sides.rev; sides.rev = t;
     bump(sides.obv); bump(sides.rev);

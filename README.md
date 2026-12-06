@@ -14,3 +14,12 @@ Open the [latest release](../../releases/latest) on your phone, download `SlabPl
 ## Build
 
 Every push to `main` builds a signed APK with GitHub Actions and publishes it as a release. The page itself lives in `src/` and is built into `www/` by `npm run build`.
+
+## Nummaria link
+
+Slab Plates works with the Nummaria app (`com.fntc2014.nummaria`).
+
+- **In:** Nummaria shares a coin's photos (`SEND` / `SEND_MULTIPLE`, `image/*`) with `EXTRA_TEXT` set to JSON (`source: "nummaria"`, `coinId`, `stockNo`, `name`, `price`, and `photos[]` roles in `EXTRA_STREAM` order). Photos go to the obverse, reverse and certificate slots by role, the price is prefilled, and the eBay SKU is the stock number. A banner shows "From Nummaria". Shares from other apps (the Gallery) have no JSON: 1 to 3 photos open like "Add photos", 4 or more start a batch.
+- **Back:** after a successful (not "Check") eBay listing of such a coin, Slab Plates opens `nummaria://listed?coin=&stock=&item=&price=&title=` in Nummaria only, and the listing panel gets a "Back to Nummaria" button. If Nummaria isn't installed, nothing changes.
+
+The parsing and link building are in `src/sharein.js` (tested in `test/sharein.test.mjs`); the Android side is `ShareInPlugin.java`. In the browser/artifact build the link does nothing.
