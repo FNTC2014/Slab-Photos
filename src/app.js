@@ -899,6 +899,7 @@
     const missing = ["obv", "rev", "cert"].filter((k) => !sides[k].src).map((k) => ({ obv: "obverse", rev: "reverse", cert: "certificate" })[k]);
     $("plateHint").textContent = ex ? "Add your photos to replace the example" : missing.length ? `Still to add: ${missing.join(", ")}` : "";
     drawEditor();
+    drawMiniPlate(plate);
     drawTile("obv"); drawTile("rev"); drawTile("cert");
     $("namePreview").textContent = fileName();
     syncDetails();
@@ -906,6 +907,24 @@
     renderBatch();
     renderListing();
   }
+
+  // The finished plate, live, in a corner of the crop editor.
+  function drawMiniPlate(plate) {
+    const b = $("miniPlate"), has = ["obv", "rev", "cert"].some((k) => sides[k].src);
+    b.hidden = !has;
+    if (!has) return;
+    const c = $("miniPlateC"), w = Math.max(1, Math.round((b.clientWidth || 140) * dpr()));
+    if (c.width !== w) { c.width = w; c.height = w; }
+    c.getContext("2d").drawImage(plate, 0, 0, w, w);
+  }
+  $("miniPlate").addEventListener("click", () => {
+    const b = $("miniPlate"), big = !b.classList.contains("big");
+    b.classList.toggle("big", big);
+    b.setAttribute("aria-pressed", String(big));
+    b.setAttribute("aria-label", big ? "Shrink the plate preview" : "Enlarge the plate preview");
+    requestAnimationFrame(() => drawMiniPlate($("plate")));
+    setTimeout(() => drawMiniPlate($("plate")), 200);
+  });
 
   let lastMode = "";
   function syncControls() {
