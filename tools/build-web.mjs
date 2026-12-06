@@ -19,13 +19,14 @@ const capacitorRuntime = readFileSync(join(root, "node_modules", "@capacitor", "
 
 // --- app: bundle the fonts ---
 const fonts = [
+  // the interface
+  ["roboto", "roboto-latin-400-normal.woff2", "Roboto", 400, "normal"],
+  ["roboto", "roboto-latin-500-normal.woff2", "Roboto", 500, "normal"],
+  ["roboto", "roboto-latin-700-normal.woff2", "Roboto", 700, "normal"],
+  // what the plate is drawn with (captions, and the example label and placeholders)
   ["tinos", "tinos-latin-700-normal.woff2", "Tinos", 700, "normal"],
-  ["ibm-plex-sans", "ibm-plex-sans-latin-400-normal.woff2", "IBM Plex Sans", 400, "normal"],
   ["ibm-plex-sans", "ibm-plex-sans-latin-500-normal.woff2", "IBM Plex Sans", 500, "normal"],
-  ["ibm-plex-sans", "ibm-plex-sans-latin-600-normal.woff2", "IBM Plex Sans", 600, "normal"],
-  ["ibm-plex-sans", "ibm-plex-sans-latin-400-italic.woff2", "IBM Plex Sans", 400, "italic"],
   ["ibm-plex-mono", "ibm-plex-mono-latin-400-normal.woff2", "IBM Plex Mono", 400, "normal"],
-  ["ibm-plex-mono", "ibm-plex-mono-latin-500-normal.woff2", "IBM Plex Mono", 500, "normal"],
   ["cinzel", "cinzel-latin-600-normal.woff2", "Cinzel", 600, "normal"],
 ];
 mkdirSync(join(root, "www", "fonts"), { recursive: true });
@@ -34,8 +35,7 @@ const faces = fonts.map(([pkg, file, family, weight, style]) => {
   return `@font-face{font-family:"${family}";font-style:${style};font-weight:${weight};font-display:swap;src:url(fonts/${file}) format("woff2")}`;
 }).join("\n");
 
-const reset = ':root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}' +
-  'body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}';
+const reset = 'body{margin:0}img{max-width:100%}[hidden]{display:none!important}';
 
 const appHtml = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -62,7 +62,7 @@ const artifactHtml = `<title>Slab Plates</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Tinos:wght@700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=IBM+Plex+Mono:wght@400&family=IBM+Plex+Sans:wght@500&family=Roboto:wght@400;500;700&family=Tinos:wght@700&display=swap">
 <style>
 ${css}</style>
 ${body}

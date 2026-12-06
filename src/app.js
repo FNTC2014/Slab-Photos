@@ -53,6 +53,8 @@
   });
 
   /* ---------- state ---------- */
+  let cur = "home";            // the screen on show
+  const stack = ["home"];      // screens entered, newest last (the Back button walks it)
   let verSeq = 0, photoSeq = 0;
   const blankSide = () => ({ src: null, w: 0, h: 0, cx: 0, cy: 0, r: 0, rot: 0, rw: 0, rh: 0, base: 0, tilt: 0,
     ver: ++verSeq, photoId: 0, manual: false, found: false, busy: false, rings: [], ringIdx: 0, prior: null,
@@ -511,7 +513,7 @@
     if (sides.cert.src && canRead()) readCert({ checkSides: both });
     else {
       if (isNative) textPass(both);
-      toast(certIdx >= 0 ? "Sorted. Check obverse and reverse, and tap Swap if they're the wrong way round." : "Couldn't tell which photo is the certificate. Check the tiles.");
+      toast(certIdx >= 0 ? "Sorted. Check obverse and reverse, and tap Swap if they're the wrong way round." : "Couldn't tell which photo is the label. Check the Label tab.");
     }
   }
 
@@ -721,12 +723,14 @@
   function drawEditor() {
     const side = sides[active];
     $("editorEmpty").hidden = !!side.src;
+    $("replaceBtn").hidden = !side.src;
+    $("editorEmptyText").textContent = batch.busy && batch.progress ? batch.progress : `No ${({ obv: "obverse", rev: "reverse", cert: "label" })[active]} photo yet`;
     editor.hidden = !side.src;
     $("busyChip").hidden = !side.busy;
     $("busyText").textContent = isCoin(active) ? "Finding the coin…" : "Finding the label…";
     if (!side.src) return;
     const availW = edWrap.clientWidth || 300;
-    const maxH = Math.max(240, Math.min(window.innerHeight * 0.56, 620));
+    const maxH = Math.max(240, Math.min(window.innerHeight * (batch.active ? 0.36 : 0.46), 560));
     let s = availW / side.w;
     if (side.h * s > maxH) s = maxH / side.h;
     const cw = Math.max(1, Math.round(side.w * s)), ch = Math.max(1, Math.round(side.h * s));
@@ -772,20 +776,6 @@
     x.fillStyle = RING; x.beginPath(); x.moveTo(0, -3 * r); x.lineTo(-7 * r, -15 * r); x.lineTo(7 * r, -15 * r); x.closePath(); x.fill();
     x.restore();
   }
-  function drawCropPreview() {
-    const cv = $("cropPrev"), S = Math.round(124 * dpr());
-    if (cv.width !== S) { cv.width = S; cv.height = S; }
-    const x = cv.getContext("2d");
-    x.fillStyle = BG[look.bg].bg; x.fillRect(0, 0, S, S);
-    const side = sides[active];
-    if (!side.src) return;
-    if (isCoin(active)) { x.drawImage(coinCanvas(side, S), 0, 0); return; }
-    const a = certAspect(side), m = S * 0.06;
-    let w = S - 2 * m, h = w / a;
-    if (h > S - 2 * m) { h = S - 2 * m; w = h * a; }
-    x.drawImage(certCanvas(side, Math.round(w * 2)), (S - w) / 2, (S - h) / 2, w, h);
-  }
-
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const clampR = (side, r) => clamp(r, Math.min(side.w, side.h) * 0.03, Math.max(side.w, side.h) * 0.75);
   const clampDim = (side, v) => clamp(v, Math.min(side.w, side.h) * 0.03, Math.max(side.w, side.h) * 1.5);
@@ -908,13 +898,10 @@
     $("exampleChip").hidden = !ex;
     const missing = ["obv", "rev", "cert"].filter((k) => !sides[k].src).map((k) => ({ obv: "obverse", rev: "reverse", cert: "certificate" })[k]);
     $("plateHint").textContent = ex ? "Add your photos to replace the example" : missing.length ? `Still to add: ${missing.join(", ")}` : "";
-    const th = $("thumb"), tw = Math.round(44 * dpr());
-    if (th.width !== tw) { th.width = tw; th.height = tw; }
-    th.getContext("2d").drawImage(plate, 0, 0, tw, tw);
     drawEditor();
-    drawCropPreview();
     drawTile("obv"); drawTile("rev"); drawTile("cert");
     $("namePreview").textContent = fileName();
+    syncDetails();
     syncControls();
     renderBatch();
     renderListing();
@@ -943,26 +930,74 @@
     $("rotOut").textContent = `${rotVal > 0 ? "+" : ""}${rotVal}°`;
     const multi = coin && has && side.rings.length > 1 && !side.busy;
     $("ringBtn").hidden = !multi;
-    if (multi) $("ringBtn").textContent = `Other ring (${side.ringIdx + 1} of ${side.rings.length})`;
-    let straight = "";
-    if (coin && has && side.found && side.rotAuto && !side.busy) {
-      const why = { text: "the lettering", label: "where the label is", habit: "how you usually shoot holder backs" }[side.upFrom];
-      if (side.upFrom === "type" || (side.upFrom === "text" && side.typeM)) straight = `Turned upright by matching the ${side.typeM ? side.typeM.name : "coin's"} design. `;
-      else if (side.upFrom === "coin") straight = "Turned upright by the coin's own lettering, as the coin sits crooked in its holder. ";
-      else if (side.upFrom === "text" && typeof side.textFine === "number") straight = "Straightened to the holder, checked against the coin's lettering. ";
-      else if (side.orient) straight = "Straightened to the holder's edges. ";
-      if (side.upFrom !== "coin" && side.upFrom !== "type" && !side.typeM && why && Math.abs(side.rot) > 45) straight += `Turned the right way up going by ${why}. `;
+    if (multi) { const t = `Other ring (${side.ringIdx + 1} of ${side.rings.length})`; $("ringBtn").title = t; $("ringBtn").setAttribute("aria-label", t); }
+    const chips = [];
+    if (has && !side.busy) {
+      const warnIcon = true;
+      if (side.note) chips.push({ t: side.note, warn: warnIcon });
+      else if (side.found) {
+        if (coin) {
+          chips.push({ t: "Coin found" });
+          const why = { text: "the lettering", label: "where the label is", habit: "how you shoot holder backs" }[side.upFrom];
+          if (side.rotAuto) {
+            if (side.upFrom === "type" || (side.upFrom === "text" && side.typeM)) chips.push({ t: `Upright · ${side.typeM ? side.typeM.name : "coin design"}` });
+            else if (side.upFrom === "coin") chips.push({ t: "Upright · coin lettering" });
+            else if (side.upFrom === "text" && typeof side.textFine === "number") chips.push({ t: "Straightened · lettering checked" });
+            else if (side.orient) chips.push({ t: "Straightened to the holder" });
+            if (side.upFrom !== "coin" && side.upFrom !== "type" && !side.typeM && why && Math.abs(side.rot) > 45) chips.push({ t: `Turned by ${why}` });
+          } else chips.push({ t: "Turned by hand" });
+        } else {
+          chips.push({ t: "Label found" });
+          chips.push({ t: `${Math.round(side.rw)} × ${Math.round(side.rh)} px`, plain: true });
+        }
+      }
     }
-    const hint = coin
-      ? straight + "Drag the ring to move it. Pinch or use Size to sit it on the coin's outer edge."
-      : has ? `Drag inside to move, drag a corner to resize. ${Math.round(side.rw)} × ${Math.round(side.rh)} px crop.` : "Drag inside to move, drag a corner to resize.";
-    $("cropNote").textContent = side.note || hint;
-    $("cropNote").className = side.note ? "note warn" : "note";
+    const ckey = JSON.stringify(chips);
+    if ($("cropChips").dataset.key !== ckey) {
+      $("cropChips").dataset.key = ckey;
+      const box = $("cropChips");
+      box.textContent = "";
+      for (const c of chips) {
+        const el = document.createElement("span");
+        el.className = "chip" + (c.warn ? " warn" : "") + (c.plain ? " plain" : "");
+        if (!c.plain) el.innerHTML = c.warn
+          ? '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>'
+          : '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+        el.appendChild(document.createTextNode(c.t));
+        box.appendChild(el);
+      }
+    }
+    $("cropHint").textContent = coin ? "Drag the ring to move it, pinch to resize." : "Drag inside to move, drag a corner to resize.";
+    fillRange($("sizeRange")); fillRange($("rotRange"));
+    $("cropNext").disabled = $("cropNextTop").disabled = exampleMode();
     $("dotObv").classList.toggle("on", !!sides.obv.src);
     $("dotRev").classList.toggle("on", !!sides.rev.src);
     $("dotCert").classList.toggle("on", !!sides.cert.src);
     $("swapBtn").disabled = !sides.obv.src && !sides.rev.src;
     updateReadUI();
+  }
+  function fillRange(el) {
+    const min = Number(el.min), max = Number(el.max), v = Number(el.value);
+    el.style.setProperty("--fill", ((max > min ? (v - min) / (max - min) : 0) * 100).toFixed(1) + "%");
+  }
+  // The details list shows values as rows; the trends card repeats the CCN Trends lookup.
+  function syncDetails() {
+    for (const k in FIELDS) {
+      const val = $(FIELDS[k]).value.trim(), el = $("v-" + FIELDS[k]);
+      const t = val || "Not set";
+      if (el.textContent !== t) el.textContent = t;
+      el.classList.toggle("empty", !val);
+    }
+    const v = values();
+    $("cropTitle").textContent = [v.date, v.denom].filter(Boolean).join(" ") || "New coin";
+    if (cur !== "details") return;
+    let tr = { text: "" };
+    try { tr = trendFor(v); } catch (e) { tr = { text: "" }; }
+    $("detTrend").hidden = !tr.text;
+    if (tr.text) {
+      $("detTrendVal").textContent = tr.text;
+      $("detTrendSub").textContent = [trendsData && trendsData.issue, tr.row && `${tr.row}, ${tr.col}`].filter(Boolean).join(" · ");
+    }
   }
 
   function setActive(key) {
@@ -1249,17 +1284,17 @@
     btn.disabled = reading || sampleState === "unavailable" || !sides.cert.src;
     if (btn.dataset.reading !== String(reading)) {
       btn.dataset.reading = String(reading);
-      btn.innerHTML = reading ? '<span class="spin" aria-hidden="true"></span>Reading the certificate…' : isNative ? "Read certificate" : "Read certificate with Claude";
+      btn.innerHTML = reading ? '<span class="spin" aria-hidden="true"></span>Reading…' : "Read certificate";
     }
     $("stopBtn").hidden = !reading;
     let text, kind = "";
-    if (sampleState === "unavailable") text = "Certificate reading isn't available in this view. Type the details below.";
-    else if (reading) text = isNative ? "Reading the label…" : "Claude is reading the label. This can take up to a minute.";
+    if (sampleState === "unavailable") text = "Reading isn't available here. Type the details in.";
+    else if (reading) text = isNative ? "Reading the label…" : "Reading the label. This can take a minute.";
     else if (readMsgText) { text = readMsgText; kind = readMsgKind; }
-    else if (!sides.cert.src) text = isNative ? "Add the certificate photo and it's read for you." : "Add the certificate photo, then Claude can read it for you.";
-    else text = isNative ? "Reads the label on your phone. Nothing is sent anywhere." : "Sends the certificate photo to Claude, on your own Claude account, to read the label.";
+    else if (!sides.cert.src) text = "Add the label photo to read it.";
+    else text = isNative ? "Read on this phone" : "Read with Claude";
     if (note.textContent !== text) note.textContent = text;
-    note.className = "note" + (kind ? " " + kind : "");
+    note.className = "read-note" + (kind ? " " + kind : "");
   }
 
   function buildPrompt(hasCrop, coins) {
@@ -1530,12 +1565,16 @@
     viewerUrl = URL.createObjectURL(blob);
     $("viewerImg").src = viewerUrl;
     $("viewer").hidden = false;
+    try { history.pushState({ s: cur, d: stack.length - 1, v: 1 }, ""); viewerHist = true; } catch (e) { viewerHist = false; }
     $("viewerClose").focus();
   }
-  $("viewerClose").addEventListener("click", () => {
+  let viewerHist = false;
+  function hideViewer() {
     $("viewer").hidden = true;
+    viewerHist = false;
     if (batch.active && batch.advanceOnClose) { batch.advanceOnClose = false; advanceAfterSave(); }
-  });
+  }
+  $("viewerClose").addEventListener("click", () => { if (viewerHist) history.back(); else hideViewer(); });
 
   let saving = false;
   async function savePlate() {
@@ -1551,6 +1590,8 @@
       renderPlate(c, P.S, false);
       const plain = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.95));
       if (!plain) { toast("Couldn't create the image. Try again."); return ""; }
+      const listing = curListing();
+      const remember = () => { try { recordPlate(listing, c); } catch (e) { /* the list is a convenience */ } };
       let blob = plain;
       try { blob = await withMetadata(plain, values()); } catch (e) { blob = plain; }
       const name = fileName();
@@ -1559,6 +1600,7 @@
           const data = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob); });
           await Vision.saveImage({ data, filename: name, folder: "Slab Plates" });
           toast(`Saved to Pictures/Slab Plates`);
+          remember();
           return "saved";
         } catch (e) {
           toast("Couldn't save the image. " + ((e && e.message) || "Try again."));
@@ -1566,16 +1608,17 @@
         }
       }
       const dl = await downloadsPromise;
-      if (!dl) { showViewer(blob); return "viewer"; }
+      if (!dl) { remember(); showViewer(blob); return "viewer"; }
       try {
         const res = await dl.save({ filename: name, data: blob });
         toast(res && res.status === "delivered" ? "Sent." : `Saved ${name}`);
+        remember();
         return "saved";
       } catch (e) {
         const code = e && e.code;
         if (code === "declined") toast("Not saved.");
         else if (code === "rate_limited") toast("A save is already waiting for your answer.");
-        else { showViewer(blob); return "viewer"; }
+        else { remember(); showViewer(blob); return "viewer"; }
         return "";
       }
     } finally {
@@ -1594,8 +1637,8 @@
     readMsgText = "";
     newSoloListing();
     setActive("obv");
-    window.scrollTo({ top: 0, behavior: "smooth" });
     toast("Cleared. Add the next coin's photos.");
+    if (cur !== "home") goTop("home");
   }
   $("nextBtn").addEventListener("click", () => {
     if (batch.active) { if (!batch.busy && batch.idx < batch.groups.length - 1) openGroup(batch.idx + 1); return; }
@@ -1801,7 +1844,6 @@
     batch.progress = "";
     setActive("obv");
     disarm();
-    $("plate").scrollIntoView({ behavior: "smooth", block: "nearest" });
     const both = !!(sides.obv.src && sides.rev.src) && !g.guided;
     if (!g.read && sides.cert.src && canRead()) {
       g.read = true;
@@ -1833,7 +1875,7 @@
   function renderBatch() {
     const bar = $("batchBar");
     bar.hidden = !batch.active;
-    $("saveBtn").textContent = batch.active ? (batch.idx < batch.groups.length - 1 ? "Save and next" : "Save") : "Save image";
+    $("saveBtn").textContent = batch.active ? (batch.idx < batch.groups.length - 1 ? "Save and next" : "Save") : "Save plate";
     if (!batch.active) return;
     const n = batch.groups.length, saved = batch.groups.filter((g) => g.saved).length;
     $("batchCount").textContent = n ? `Coin ${batch.idx + 1} of ${n}` : "Batch";
@@ -1890,9 +1932,8 @@
   if (!isNative) shoot.mode = "three"; // telling a holder front from its back needs the phone's text reading
   function renderShoot() {
     $("shootBar").hidden = !shoot.active;
-    $("addRow").hidden = shoot.active;
-    $("addNote").hidden = shoot.active;
-    document.querySelector(".tiles").hidden = shoot.active;
+    $("shootCancel").hidden = $("shootDone").hidden = $("shootUndo").hidden = !shoot.active;
+    $("pickGallery").hidden = shoot.active && shoot.shots.length > 0;
     if (!shoot.active) return;
     const steps = SHOOT_STEPS[shoot.mode], n = shoot.shots.length;
     $("shootStep").textContent = `Coin ${shoot.coin + 1} · ${steps[shoot.step]}`;
@@ -1934,12 +1975,14 @@
       await Vision.saveImage({ data, filename: `${stamp} ${label.toLowerCase()}.jpg`, folder: "Slab Plates/Photos" });
     } catch (e) { /* the photo is still used for the plate */ }
   }
-  $("shootStart").addEventListener("click", () => {
-    endShoot();
-    shoot.active = true;
+  // New coin: the guided camera on the phone, the file chooser in a browser.
+  $("newCoin").addEventListener("click", () => {
+    if (!isNative) { $("allInput").click(); return; }
+    if (!shoot.active) { endShoot(); shoot.active = true; }
     renderShoot();
-    $("shootBar").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    go("capture");
   });
+  $("pickGallery").addEventListener("click", () => $("allInput").click());
   $("shootInput").addEventListener("change", () => {
     const f = $("shootInput").files && $("shootInput").files[0];
     $("shootInput").value = "";
@@ -1974,12 +2017,14 @@
     }
     clearTimeout(shootArm); delete b.dataset.armed; b.textContent = "Cancel";
     endShoot();
+    if (cur === "capture") back();
   });
   $("shootDone").addEventListener("click", () => {
     const files = shoot.shots.map((s) => s.file);
     const plan = shoot.shots.map((s) => ({ coin: s.coin, step: s.step, mode: s.mode }));
     endShoot();
     const coins = new Set(plan.map((p) => p.coin)).size;
+    if (files.length) go("crop", { replace: cur === "capture" });
     if (coins > 1 || files.length > 3) startBatch(files, plan);
     else if (files.length) loadMany(files, plan);
   });
@@ -2192,13 +2237,12 @@
     renderSell();
     if (!EbayNative || sellTab !== "ebay") return;
     const st = ebay.status, L = curListing(), v = values();
-    $("ebaySetBtn").hidden = !st.connected;
     $("ebayConnect").hidden = st.connected;
     $("ebayForm").hidden = !st.connected;
     $("ebayConnectBtn").hidden = !st.configured;
     $("ebayConnectNote").textContent = !st.configured
-      ? "eBay isn't switched on in this copy of the app yet. It arrives in an update once the eBay developer keys are added."
-      : "Connect your eBay account to list each coin straight from here, with the plate and crops as its photos.";
+      ? "eBay isn't switched on in this copy of the app yet."
+      : "Connect your eBay account to list from here.";
     // the App ID and RuName are public (they're in every eBay sign-in link); showing them makes the setup easy to check
     const showIds = !!(st.configured && !st.connected);
     $("ebayConnectErr").hidden = !showIds;
@@ -2213,7 +2257,7 @@
     setVal("eTitle", L.title);
     $("eTitleCount").textContent = `${L.title.length} / 80`;
     $("eTitleReset").hidden = !L.titleEdited;
-    $("eTitleHint").textContent = L.titleEdited ? "Edited" : "Built from the details above";
+    $("eTitleHint").textContent = L.titleEdited ? "Edited" : "Built from the details";
     setVal("eExtras", L.extras == null ? Listing.defaultExtras(Listing.gradeOf(v.grade)) : L.extras);
     setVal("ePrice", L.price);
     $("eOffer").checked = L.bestOffer;
@@ -2235,7 +2279,7 @@
     }
     drawListingPhotos();
     $("eNote").textContent = L.note;
-    $("eNote").className = "note" + (L.noteKind ? " " + L.noteKind : "");
+    $("eNote").className = "support" + (L.noteKind ? " " + L.noteKind : "");
     $("eDone").hidden = !L.itemId;
     $("eBackNum").hidden = !(L.itemId && L.from && NativeShare);
     $("eDoneText").textContent = L.itemId ? `Listed on eBay · item ${L.itemId}` : "";
@@ -2360,6 +2404,7 @@
         listNote(L, `Ready to list. eBay's listing fees come to C$${r.fees.toFixed(2)}.` + (r.warnings.length ? " eBay notes: " + said(r.warnings) : ""), "ok");
       } else {
         L.itemId = r.itemId;
+        markRecent(L, "ebay");
         if (g) g.listed = true;
         listNote(L, r.warnings.length ? "eBay notes: " + said(r.warnings) : "", "");
         toast("Listed on eBay.");
@@ -2488,16 +2533,12 @@
     buildSpecInputs();
     buildPhotoPicker();
     $("ebayConnectBtn").addEventListener("click", connectEbay);
-    $("ebaySetBtn").addEventListener("click", () => { $("ebaySheet").hidden = false; renderSheet(); });
-    $("sheetClose").addEventListener("click", () => { $("ebaySheet").hidden = true; renderListing(); });
-    $("ebaySheet").addEventListener("click", (e) => { if (e.target === $("ebaySheet")) { $("ebaySheet").hidden = true; renderListing(); } });
     $("acctBtn").addEventListener("click", async () => {
       if (!ebay.status.connected) { connectEbay(); return; }
       const b = $("acctBtn");
       if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Tap again to disconnect"; setTimeout(() => { delete b.dataset.armed; renderSheet(); }, 3500); return; }
       delete b.dataset.armed;
       try { await EbayNative.disconnect(); } catch (e) { /* already gone */ }
-      $("ebaySheet").hidden = true;
       await refreshEbayStatus();
       toast("eBay disconnected from this phone.");
     });
@@ -2569,11 +2610,11 @@
 
   function trendFor(v) {
     if (!Trends) return { reason: "" };
-    if (!trendsData) return { reason: "No Trends file loaded yet. Load it in Facebook settings below." };
+    if (!trendsData) return { reason: "No Trends file yet. Load it in Settings." };
     const d = Listing.dateOf(v.date), mint = (String(v.date).match(/\b(1[5-9]\d\d|20\d\d)\s*-?\s*([HC])\b/) || [])[2] || "";
     const variety = Listing.varietyOf(v).replace(/^[HC]\b\s*/, "");
     try { return Trends.lookup(trendsData, { denom: denomKey(v.denom), year: d.year, mint, variety, grade: v.grade }); }
-    catch (e) { return { reason: "The Trends file couldn't be read. Load it again in Facebook settings." }; }
+    catch (e) { return { reason: "The Trends file couldn't be read. Load it again in Settings." }; }
   }
   function buildFbText(v, fb, trend) {
     const clean = (x) => String(x || "").replace(/\s+/g, " ").trim();
@@ -2624,7 +2665,10 @@
     $("tabEbayR").checked = sellTab === "ebay"; $("tabFbR").checked = sellTab === "fb";
     $("tabEbay").hidden = sellTab !== "ebay"; $("tabFb").hidden = sellTab !== "fb";
     $("ebayWebNote").hidden = !!EbayNative;
-    if (!EbayNative) { $("ebayConnect").hidden = true; $("ebayForm").hidden = true; $("ebaySetBtn").hidden = true; }
+    if (!EbayNative) { $("ebayConnect").hidden = true; $("ebayForm").hidden = true; }
+    const ebayReady = sellTab === "ebay" && !!EbayNative && ebay.status.connected && !curListing().itemId;
+    $("fbActions").hidden = sellTab !== "fb"; $("eActions").hidden = !ebayReady;
+    $("sellBar").hidden = sellTab !== "fb" && !ebayReady;
     if (sellTab !== "fb") return;
     const fb = fbOf(), v = values(), trend = trendFor(v);
     if (!fb.edited) fb.text = buildFbText(v, fb, trend);
@@ -2632,7 +2676,7 @@
     $("fbReset").hidden = !fb.edited;
     const src = trendsData ? `CCN Trends, ${trendsData.issue}` : "";
     $("fbTrend").textContent = trend.text ? `Trends ${trend.text} · ${trend.row}, ${trend.col} (${src})` : trend.reason || "";
-    $("fbTrend").className = "note" + (trend.text ? " ok" : trend.reason && trendsData ? " warn" : "");
+    $("fbTrend").className = "support" + (trend.text ? " ok" : trend.reason && trendsData ? " warn" : "");
     // photos
     const key = ["obv", "rev", "cert"].map((k) => sides[k].ver + ":" + sides[k].photoId).join(".") + look.bg + look.captions + ringSig();
     for (const [k, label] of FB_PHOTOS) {
@@ -2644,8 +2688,8 @@
     thumbsDue(fbThumbs, key, paintFbThumbs);
     const n = FB_PHOTOS.filter(([k]) => $("fbp-" + k).checked).length;
     $("fbPhotoNote").textContent = n === 0 ? "Pick the photos to post." : n === 2 || n === 3
-      ? `${n} photos: Facebook shows these as tall tiles and crops them. 1, 4 or 5 photos keep them square.` : `${n} photo${n > 1 ? "s" : ""}, saved in this order.`;
-    $("fbSave").textContent = n > 1 ? `Save all ${n} photos` : "Save photo";
+      ? `${n} photos: Facebook crops these to tall tiles. 1, 4 or 5 stay square.` : `${n} photo${n > 1 ? "s" : ""}, square, in posting order.`;
+    $("fbSaveText").textContent = n > 1 ? `Save ${n} photos` : "Save photo";
     $("fbSave").disabled = !n || fbSaving;
     // settings
     setVal("fbInc", fbSet.inc); setVal("fbEnd", fbSet.ending);
@@ -2653,11 +2697,11 @@
     $("fbSetSum").textContent = hasEmail ? (trendsData ? "Trends loaded" : "No Trends file") : "Add your email to the ending";
     // a save message belongs to the coin it was for
     if (fbNoteFor !== curListing()) { fbNoteFor = curListing(); $("fbNote").dataset.msg = ""; }
-    $("fbNote").textContent = [hasEmail ? "" : "The post ending has no email address. The group needs it at the end of each post: add it in Facebook settings.", $("fbNote").dataset.msg || ""].filter(Boolean).join(" ");
-    $("fbNote").className = "note" + (hasEmail ? "" : " warn");
+    $("fbNote").textContent = [hasEmail ? "" : "The post ending has no email address. Add it in Settings.", $("fbNote").dataset.msg || ""].filter(Boolean).join(" ");
+    $("fbNote").className = "support" + (hasEmail ? "" : " warn");
     $("fbTrendInfo").textContent = trendsData
-      ? `Trends: ${trendsData.source}, ${trendsData.issue} (${trendsData.sections.reduce((a, s2) => a + s2.r.length, 0)} rows). Load a newer file when one comes out.`
-      : "Load the Trends file to fill in Trends values. It stays on this phone.";
+      ? `${trendsData.source}, ${trendsData.issue} · ${trendsData.sections.reduce((a, s2) => a + s2.r.length, 0)} rows`
+      : "No Trends file loaded.";
   }
   let fbSaving = false;
   async function saveFbPhotos() {
@@ -2687,7 +2731,8 @@
         }
         done++;
       }
-      $("fbNote").dataset.msg = isNative ? `Saved ${done} photo${done > 1 ? "s" : ""} to Pictures/Slab Plates/Facebook, each its own file.` : `Saved ${done} photo${done > 1 ? "s" : ""}.`;
+      $("fbNote").dataset.msg = isNative ? `Saved ${done} photo${done > 1 ? "s" : ""} to Pictures/Slab Plates/Facebook.` : `Saved ${done} photo${done > 1 ? "s" : ""}.`;
+      if (done) markRecent(coin, "fb");
     } catch (e) {
       $("fbNote").dataset.msg = `Saved ${done} of ${keys.length}. ${errText(e)}`;
       if (curListing() !== coin) toast(errText(e));
@@ -2756,19 +2801,28 @@
       if (f) loadPhoto(f, key);
     });
   });
+  const takeMany = (fl) => {
+    if (!fl || !fl.length) return;
+    go("crop", { replace: cur === "capture" });
+    if (fl.length > 3) startBatch(fl); else loadMany(fl);
+  };
   $("allInput").addEventListener("change", () => {
-    const fl = $("allInput").files;
-    if (fl && fl.length > 3) startBatch(fl);
-    else if (fl && fl.length) loadMany(fl);
+    const fl = [...($("allInput").files || [])];
     $("allInput").value = "";
+    takeMany(fl);
   });
-  $("allPick").addEventListener("dragover", (e) => e.preventDefault());
-  $("allPick").addEventListener("drop", (e) => {
-    e.preventDefault();
-    const fl = e.dataTransfer && e.dataTransfer.files;
-    if (fl && fl.length > 3) startBatch(fl);
-    else if (fl && fl.length) loadMany(fl);
+  // Photos dropped onto the crop picture replace that side's photo; onto Home they start a coin or batch.
+  $("editorWrap").addEventListener("dragover", (e) => { e.preventDefault(); $("editorWrap").classList.add("drop"); });
+  $("editorWrap").addEventListener("dragleave", () => $("editorWrap").classList.remove("drop"));
+  $("editorWrap").addEventListener("drop", (e) => {
+    e.preventDefault(); $("editorWrap").classList.remove("drop");
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) loadPhoto(f, active);
   });
+  $("s-home").addEventListener("dragover", (e) => e.preventDefault());
+  $("s-home").addEventListener("drop", (e) => { e.preventDefault(); takeMany([...((e.dataTransfer && e.dataTransfer.files) || [])]); });
+  $("replaceBtn").addEventListener("click", () => $(active + "Input").click());
+  $("addHere").addEventListener("click", () => $(active + "Input").click());
   /* ---------- photos shared in (Nummaria or any gallery app) ---------- */
   async function takeShare() {
     if (!NativeShare || !ShareIn) return;
@@ -2795,11 +2849,12 @@
       const slots = ShareIn.slotsFor(info, files.length);
       $("nummariaText").textContent = ShareIn.bannerText(L.from);
       $("nummariaBar").hidden = false;
+      go("crop", { replace: cur === "capture" });
       for (let i = 0; i < files.length; i++) if (slots[i]) await loadPhoto(files[i], slots[i]);
       renderListing();
     } else {
       $("nummariaBar").hidden = true;
-      if (files.length > 3) startBatch(files); else loadMany(files);
+      takeMany(files);
     }
   }
   if (NativeShare) {
@@ -2853,7 +2908,6 @@
     if (result === "viewer") { batch.advanceOnClose = true; return; }
     advanceAfterSave();
   });
-  $("thumb").addEventListener("click", () => $("plate").scrollIntoView({ behavior: "smooth", block: "center" }));
   for (const k in FIELDS) $(FIELDS[k]).addEventListener("input", markDirty);
   // a typed date or denomination says which coin type to line the coins up against
   let typeTimer = 0;
@@ -2865,6 +2919,221 @@
   document.querySelectorAll('input[name="bg"]').forEach((r) => r.addEventListener("change", () => { if (r.checked) { look.bg = r.value; saveLook(); markDirty(); } }));
   $("capChk").addEventListener("change", (e) => { look.captions = e.target.checked; saveLook(); markDirty(); });
   window.addEventListener("resize", markDirty);
+
+  /* ---------- screens ----------
+     One screen on show at a time. Entering a screen pushes a history entry, so the phone's Back
+     button (a popstate in the WebView) returns to the one before. Where history can't be pushed
+     (a sandboxed frame), the same stack is walked directly. */
+  const screenEls = {};
+  document.querySelectorAll(".screen").forEach((el) => { screenEls[el.dataset.screen] = el; });
+  const TOP = { home: 1, settings: 1 };
+  let histOK = true;
+  try { history.replaceState({ s: "home", d: 0 }, ""); } catch (e) { histOK = false; }
+  function showScreen(name, fresh) {
+    cur = name;
+    for (const k in screenEls) screenEls[k].hidden = k !== name;
+    $("navbar").hidden = !TOP[name];
+    $("navPlates").classList.toggle("on", name !== "settings");
+    $("navSettings").classList.toggle("on", name === "settings");
+    $("navPlates").toggleAttribute("aria-current", name !== "settings");
+    $("navSettings").toggleAttribute("aria-current", name === "settings");
+    const slot = screenEls[name].querySelector(".batch-slot");
+    if (slot && $("batchBar").parentNode !== slot) slot.appendChild($("batchBar"));
+    if (fresh) screenEls[name].querySelectorAll(".scroll").forEach((el) => { el.scrollTop = 0; });
+    if (name === "home") renderHome();
+    if (name === "settings") renderSheet();
+    batch.stripKey = "";
+    $("toast").hidden = true;
+    markDirty();
+  }
+  function go(name, opts) {
+    if (name === cur) return;
+    if (opts && opts.replace) {
+      stack[stack.length - 1] = name;
+      try { history.replaceState({ s: name, d: stack.length - 1 }, ""); } catch (e) { /* kept in the stack */ }
+    } else {
+      stack.push(name);
+      try { history.pushState({ s: name, d: stack.length - 1 }, ""); } catch (e) { histOK = false; }
+    }
+    showScreen(name, true);
+  }
+  function back() {
+    if (stack.length < 2) return;
+    if (histOK) { try { history.back(); return; } catch (e) { histOK = false; } }
+    stack.pop();
+    showScreen(stack[stack.length - 1], false);
+  }
+  // A bottom-navigation destination: back to it when it's already behind us, else on top.
+  function goTop(name) {
+    if (name === cur) return;
+    const i = stack.lastIndexOf(name);
+    if (i >= 0 && histOK) { try { history.go(i - (stack.length - 1)); return; } catch (e) { histOK = false; } }
+    if (i >= 0) { stack.length = i + 1; showScreen(name, false); return; }
+    go(name);
+  }
+  window.addEventListener("popstate", (e) => {
+    if (!$("viewer").hidden) { hideViewer(); return; }
+    const st = e.state, d = st && typeof st.d === "number" ? st.d : 0;
+    if (st && st.v) return;
+    stack.length = Math.min(stack.length, d + 1);
+    if (st && screenEls[st.s]) stack[d] = st.s;
+    showScreen(stack[stack.length - 1] || "home", false);
+  });
+  document.querySelectorAll("[data-back]").forEach((b) => b.addEventListener("click", back));
+  $("navPlates").addEventListener("click", () => goTop("home"));
+  $("navSettings").addEventListener("click", () => goTop("settings"));
+  $("homeSettings").addEventListener("click", () => goTop("settings"));
+  $("navBatches").addEventListener("click", () => { if (batch.active) go("crop"); else $("allInput").click(); });
+  $("cropNext").addEventListener("click", () => go("details"));
+  $("cropNextTop").addEventListener("click", () => go("details"));
+  $("goSell").addEventListener("click", () => go("sell"));
+  $("ebaySetBtn").addEventListener("click", () => {
+    go("settings");
+    const sec = $(sellTab === "fb" || !EbayNative ? "fbSetBox" : "ebaySheet");
+    if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: "start" });
+  });
+  $("ebaySheet").hidden = !EbayNative;
+
+  /* details: values are list rows until the pencil is tapped */
+  function setEditing(on) {
+    $("detailList").classList.toggle("editing", on);
+    $("editToggle").parentElement.toggleAttribute("data-editing", on);
+    $("editToggle").setAttribute("aria-pressed", String(on));
+    $("editToggle").setAttribute("aria-label", on ? "Done editing" : "Edit details");
+  }
+  $("editToggle").addEventListener("click", () => setEditing(!$("detailList").classList.contains("editing")));
+  document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => {
+    setEditing(true);
+    const el = $(b.dataset.edit);
+    if (el) el.focus();
+  }));
+  $("bgCycle").addEventListener("click", () => {
+    const order = ["black", "graphite", "white"], next = order[(order.indexOf(look.bg) + 1) % order.length];
+    const r = $(bgInput[next]);
+    r.checked = true;
+    r.dispatchEvent(new Event("change"));
+    toast(`Background: ${next[0].toUpperCase()}${next.slice(1)}`);
+  });
+
+  /* ---------- recent plates (Home) ---------- */
+  const RECENT_KEY = "slabplates.recent.v1", RECENT_MAX = 40;
+  let recent = [];
+  try { const r = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); if (Array.isArray(r)) recent = r.filter((x) => x && x.id).slice(0, RECENT_MAX); } catch (e) { recent = []; }
+  function saveRecent() {
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent)); }
+    catch (e) {
+      // storage is full: keep the newest few
+      try { recent = recent.slice(0, 12); localStorage.setItem(RECENT_KEY, JSON.stringify(recent)); } catch (e2) { /* not kept */ }
+    }
+  }
+  function recordPlate(L, canvas) {
+    const v = values();
+    const head = [v.date, v.denom].filter(Boolean).join(" ");
+    const grade = [v.service, v.grade].filter(Boolean).join(" ");
+    let tr = { text: "" };
+    try { tr = trendFor(v); } catch (e) { tr = { text: "" }; }
+    const old = L.recentId ? recent.find((x) => x.id === L.recentId) : null;
+    const entry = {
+      id: old ? old.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      title: [head, grade].filter(Boolean).join(" · ") || "Coin plate",
+      sub: [grade, v.cert].filter(Boolean).join(" · "),
+      trend: tr.text || "",
+      saved: true, ebay: !!(L.itemId || (old && old.ebay)), fb: !!(old && old.fb),
+      savedAt: Date.now(),
+      thumb: scaledCanvas(canvas, canvas.width, canvas.height, 160).toDataURL("image/jpeg", 0.8),
+    };
+    L.recentId = entry.id;
+    recent = [entry].concat(recent.filter((x) => x.id !== entry.id)).slice(0, RECENT_MAX);
+    saveRecent();
+    if (cur === "home") renderHome();
+  }
+  function markRecent(L, flag) {
+    const e = L && L.recentId && recent.find((x) => x.id === L.recentId);
+    if (!e) return;
+    e[flag] = true;
+    saveRecent();
+    if (cur === "home") renderHome();
+  }
+  let homeFilter = "all";
+  function renderHome() {
+    const q = $("homeSearch").value.trim().toLowerCase();
+    const list = recent.filter((e) => {
+      if (homeFilter === "unlisted" && (e.ebay || e.fb)) return false;
+      if (homeFilter === "ebay" && !e.ebay) return false;
+      if (homeFilter === "fb" && !e.fb) return false;
+      return !q || [e.title, e.sub, e.trend].join(" ").toLowerCase().includes(q);
+    });
+    const box = $("homeList");
+    box.textContent = "";
+    $("homeEmpty").hidden = list.length > 0;
+    $("homeEmpty").textContent = recent.length ? "No plates match." : "No plates yet.";
+    const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+    let group = "";
+    for (const e of list) {
+      const g = e.savedAt >= weekAgo ? "This week" : "Earlier";
+      if (g !== group) { group = g; const h = document.createElement("h2"); h.className = "group-h"; h.textContent = g; box.appendChild(h); }
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "pitem";
+      const img = document.createElement("img"); img.className = "pthumb"; img.alt = ""; if (e.thumb) img.src = e.thumb;
+      const t = document.createElement("span"); t.className = "ptext";
+      const t1 = document.createElement("b"); t1.textContent = e.title;
+      const t2 = document.createElement("span"); t2.textContent = e.sub || " ";
+      t.append(t1, t2);
+      const tail = document.createElement("span"); tail.className = "ptail";
+      if (e.trend) { const tr = document.createElement("span"); tr.textContent = e.trend; tail.appendChild(tr); }
+      if (e.ebay || e.fb) {
+        const fl = document.createElement("span"); fl.className = "flags";
+        if (e.ebay) { const f = document.createElement("span"); f.className = "flag"; f.textContent = "eBay"; fl.appendChild(f); }
+        if (e.fb) { const f = document.createElement("span"); f.className = "flag"; f.textContent = "FB"; fl.appendChild(f); }
+        tail.appendChild(fl);
+      }
+      b.append(img, t, tail);
+      b.addEventListener("click", () => showEntry(e.id));
+      box.appendChild(b);
+    }
+  }
+  $("homeSearch").addEventListener("input", renderHome);
+  $("homeFilters").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".fchip");
+    if (!b) return;
+    homeFilter = b.dataset.f;
+    document.querySelectorAll("#homeFilters .fchip").forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
+    renderHome();
+  });
+  let entryId = "";
+  function showEntry(id) {
+    const e = recent.find((x) => x.id === id);
+    if (!e) return;
+    entryId = id;
+    $("entryHead").textContent = e.title;
+    $("entryImg").src = e.thumb || "";
+    $("entryTitle").textContent = e.title;
+    $("entrySub").textContent = e.sub;
+    $("entrySub").hidden = !e.sub;
+    const chips = $("entryChips");
+    chips.textContent = "";
+    const add = (text, on) => {
+      const c = document.createElement("span"); c.className = "chip" + (on ? "" : " plain");
+      if (on) c.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+      c.appendChild(document.createTextNode(text)); chips.appendChild(c);
+    };
+    add("Saved", true);
+    if (e.ebay) add("Listed on eBay", true);
+    if (e.fb) add("Facebook photos saved", true);
+    if (!e.ebay && !e.fb) add("Not listed", false);
+    $("entryTrend").hidden = !e.trend;
+    $("entryTrendVal").textContent = e.trend || "";
+    $("entryTrendSub").textContent = "Trends value when saved";
+    $("entryWhen").textContent = "Saved " + new Date(e.savedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    go("entry");
+  }
+  $("entryDelete").addEventListener("click", () => {
+    recent = recent.filter((x) => x.id !== entryId);
+    saveRecent();
+    back();
+    toast("Removed from the list.");
+  });
+
   /* ---------- version and updates (phone app only) ---------- */
   if (isNative && window.SLAB_VERSION) {
     const mine = String(window.SLAB_VERSION);
@@ -2885,9 +3154,6 @@
         .catch(() => { /* offline: try again next time */ });
     }
   }
-  if (isNative) {
-    $("addNote").textContent = "Photos are sorted for you. PCGS and NGC coins need just a holder front and back. Labels are read on your phone, and the obverse is found from the coin's legend.";
-  }
 
   const fontsReady = document.fonts && document.fonts.load
     ? Promise.all([
@@ -2900,5 +3166,6 @@
   // test hook: only present when a test page asks for it before the app loads
   if (window.__slabDebug) { window.__slabDebug.state = () => ({ sides, batch }); window.__slabDebug.types = () => typeLib.map((r) => [r.side, r.denom, r.y0, r.from]); window.__slabDebug.square = (k) => originalCanvas(sides[k], 600).toDataURL("image/jpeg", 0.8); }
 
+  renderHome();
   render();
 })();
